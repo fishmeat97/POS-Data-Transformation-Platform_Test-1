@@ -13849,7 +13849,6 @@ sales_progress_display = (
             "失敗",
             "未繳",
             "完成率",
-            "狀態",
         ]
     ]
     .copy()
