@@ -13629,7 +13629,6 @@ shop_detail = (
             "Contract NAME",
             "Outlet No",
             "Outlet NAME",
-            "Rawdata Name",
             "檔案",
             "辨識格式",
             "SUBMISSION_STATUS",
