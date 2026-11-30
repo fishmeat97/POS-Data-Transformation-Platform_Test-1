@@ -15147,38 +15147,3 @@ with export_col3:
         on_click="ignore",
     )
 
-# ============================================================
-# Protection Notes
-# ============================================================
-st.subheader(
-    "🏪 All Store Reconciliation"
-)
-
-st.dataframe(
-    store_reconciliation,
-    use_container_width=True,
-    hide_index=True,
-)
-
-
-reconciliation_issues = (
-    store_reconciliation[
-        store_reconciliation[
-            "STATUS"
-        ]
-        .eq("CHECK")
-    ]
-    .copy()
-)
-
-
-st.subheader(
-    "⚠️ CHECK Only"
-)
-
-st.dataframe(
-    reconciliation_issues,
-    use_container_width=True,
-    hide_index=True,
-)
-
