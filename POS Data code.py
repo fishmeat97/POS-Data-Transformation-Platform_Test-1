@@ -10267,36 +10267,6 @@ def attach_customer_mapping(
 
 
     # ========================================================
-    # 11. CUSTOMER OWNERSHIP CHECK
-    #
-    # 最終判定：
-    # 這份資料是否成功找到真正負責業務
-    # ========================================================
-
-    merged[
-        "CUSTOMER_OWNER_STATUS"
-    ] = merged.apply(
-        lambda row:
-        (
-            "MAPPED"
-            if (
-                row[
-                    "CUSTOMER_MAPPING_STATUS"
-                ]
-                == "MAPPED"
-                and
-                row[
-                    "RESPONSIBLE_SALES_STATUS"
-                ]
-                == "MAPPED"
-            )
-            else "UNMAPPED"
-        ),
-        axis=1,
-    )
-
-
-    # ========================================================
     # 12. Return
     # ========================================================
 
@@ -12529,15 +12499,6 @@ store_reconciliation[
 )
 
 
-
-# ============================================================
-# Dashboard Metrics
-# ============================================================
-
-source_count = len(
-    raw_all
-)
-
 # ============================================================
 # Dashboard Metrics
 # ============================================================
@@ -12586,49 +12547,6 @@ both_unmapped = int(
     .sum()
 )
 
-
-# ============================================================
-# Responsible Sales / Customer Ownership
-#
-# 新邏輯：
-# 不再檢查 FILE_SALES_ID 是否 MATCH
-# 改成確認是否能透過 Customer Mapping
-# 判定真正負責業務
-# ============================================================
-# ============================================================
-# ============================================================
-# Unable to Identify Responsible Sales
-# FILE LEVEL
-# ============================================================
-
-unmapped_owner_files = (
-    detail[
-        detail[
-            "CUSTOMER_OWNER_STATUS"
-        ]
-        .eq("UNMAPPED")
-    ]
-    [
-        [
-            "SOURCE_FILE",
-            "FILE_OUTLET_NO",
-            "FILE_RAWDATA_NAME",
-        ]
-    ]
-    .drop_duplicates(
-        subset=[
-            "SOURCE_FILE"
-        ]
-    )
-    .reset_index(
-        drop=True
-    )
-)
-
-
-customer_owner_unmapped = len(
-    unmapped_owner_files
-)
 
 # ============================================================
 # Audit Metrics
@@ -12837,37 +12755,11 @@ with q1:
         f"{both_unmapped:,}",
     )
 
-with q2:
-    st.metric(
-        "無法判定負責業務（檔案）",
-        f"{customer_owner_unmapped:,}",
-    )
-
 with q3:
     st.metric(
         "合約編號不一致（Audit）",
         f"{contract_mismatch:,}",
     )
-
-
-# ============================================================
-# Unmapped Responsible Sales - File Detail
-# ============================================================
-
-if customer_owner_unmapped > 0:
-
-    with st.expander(
-        "查看無法判定負責業務的檔案",
-        expanded=False,
-    ):
-
-        st.dataframe(
-            unmapped_owner_files,
-            width="stretch",
-            hide_index=True,
-        )
-
-
 
 
 # ============================================================
@@ -13530,29 +13422,43 @@ with s5:
 
 
 # ============================================================
-# 22. OVERALL PROGRESS
+# 22. OVERALL SUBMISSION PROGRESS
 # ============================================================
 
-st.write(
-    "**Overall Submission Progress**"
+st.markdown(
+    "#### Overall Submission Progress"
 )
 
 
-st.progress(
-    max(
-        0.0,
-        min(
-            1.0,
-            overall_completion,
-        ),
+progress_col1, progress_col2 = st.columns(
+    [5, 1],
+    vertical_alignment="center",
+)
+
+
+with progress_col1:
+
+    st.progress(
+        max(
+            0.0,
+            min(
+                1.0,
+                overall_completion,
+            ),
+        )
     )
-)
+
+
+with progress_col2:
+
+    st.markdown(
+        f"### {overall_completion:.1%}"
+    )
 
 
 st.caption(
     f"{success_count:,} / "
-    f"{expected_count:,} "
-    f"({overall_completion:.1%})"
+    f"{expected_count:,} stores completed"
 )
 
 
@@ -14603,170 +14509,6 @@ both_unmapped_export = (
 
 
 # ============================================================
-# 9. RESPONSIBLE SALES / OWNERSHIP AUDIT
-#
-# FILE LEVEL
-#
-# 一個 Source File 只保留一筆
-# ============================================================
-
-ownership_columns = existing_columns(
-    detail,
-    [
-        "SOURCE_FILE",
-
-        # Filename
-        "FILE_PERIOD",
-        "FILE_SALES_ID_AUDIT",
-        "FILE_OUTLET_NO",
-        "FILE_CONTRACT_JDE",
-        "FILE_RAWDATA_NAME",
-
-        # Mapping
-        "Outlet No",
-        "Outlet NAME",
-
-        # True Responsible Sales
-        "RESPONSIBLE_SALES_ID",
-        "RESPONSIBLE_SALES",
-
-        # Status
-        "CUSTOMER_MAPPING_STATUS",
-        "RESPONSIBLE_SALES_STATUS",
-        "CUSTOMER_OWNER_STATUS",
-
-        # Audit
-        "OUTLET_CHECK",
-        "CONTRACT_CHECK",
-        "RAWDATA_NAME_CHECK",
-    ],
-)
-
-
-ownership_audit = (
-    detail[
-        ownership_columns
-    ]
-    .copy()
-)
-
-
-if "SOURCE_FILE" in ownership_audit.columns:
-
-    ownership_audit = (
-        ownership_audit
-        .drop_duplicates(
-            subset=[
-                "SOURCE_FILE"
-            ],
-            keep="first",
-        )
-        .reset_index(
-            drop=True
-        )
-    )
-
-else:
-
-    ownership_audit = (
-        ownership_audit
-        .drop_duplicates()
-        .reset_index(
-            drop=True
-        )
-    )
-
-
-# ============================================================
-# 10. RENAME OWNERSHIP AUDIT
-#
-# 下載 Excel 比較容易看懂
-# ============================================================
-
-ownership_audit = (
-    ownership_audit
-    .rename(
-        columns={
-
-            "SOURCE_FILE":
-                "檔案",
-
-            "FILE_PERIOD":
-                "年月",
-
-            "FILE_SALES_ID_AUDIT":
-                "檔名業務代號",
-
-            "FILE_OUTLET_NO":
-                "檔名Customer ID",
-
-            "FILE_CONTRACT_JDE":
-                "檔名合約編號",
-
-            "FILE_RAWDATA_NAME":
-                "檔名店家名稱",
-
-            "Outlet No":
-                "Mapping Customer ID",
-
-            "Outlet NAME":
-                "Mapping 店家名稱",
-
-            "RESPONSIBLE_SALES_ID":
-                "負責業務代號",
-
-            "RESPONSIBLE_SALES":
-                "負責業務",
-
-            "CUSTOMER_MAPPING_STATUS":
-                "Customer Mapping",
-
-            "RESPONSIBLE_SALES_STATUS":
-                "負責業務 Mapping",
-
-            "CUSTOMER_OWNER_STATUS":
-                "業務歸屬狀態",
-
-            "OUTLET_CHECK":
-                "Customer ID Check",
-
-            "CONTRACT_CHECK":
-                "Contract Check",
-
-            "RAWDATA_NAME_CHECK":
-                "店名 Check",
-        }
-    )
-)
-
-
-# ============================================================
-# 11. UNMAPPED RESPONSIBLE SALES
-#
-# FILE LEVEL
-# ============================================================
-
-if "業務歸屬狀態" in ownership_audit.columns:
-
-    unmapped_owner_export = (
-        ownership_audit[
-            ownership_audit[
-                "業務歸屬狀態"
-            ]
-            .eq("UNMAPPED")
-        ]
-        .copy()
-        .reset_index(
-            drop=True
-        )
-    )
-
-else:
-
-    unmapped_owner_export = pd.DataFrame()
-
-
-# ============================================================
 # 12. SUBMISSION TRACKER
 #
 # 現在真正的 submission tracking dataframe
@@ -14966,21 +14708,6 @@ workbook_sheets = {
         both_unmapped_export,
 
     # --------------------------------------------------------
-    # Audit
-    # --------------------------------------------------------
-    "Audit Detail":
-        audit_export,
-
-    "Sales Ownership Audit":
-        ownership_audit,
-
-    "Owner Unmapped":
-        unmapped_owner_export,
-
-    "Unmatched Upload":
-        unmatched_upload_export,
-
-    # --------------------------------------------------------
     # Duplicate Mapping
     # --------------------------------------------------------
     "Customer Duplicates":
@@ -15080,9 +14807,6 @@ unmapped_workbook_sheets = {
 
     "Both Unmapped":
         both_unmapped_export,
-
-    "Owner Unmapped":
-        unmapped_owner_export,
 }
 
 
@@ -15151,13 +14875,6 @@ with export_summary_col2:
         f"{len(unmapped):,}",
     )
 
-
-with export_summary_col3:
-
-    st.metric(
-        "Owner Unmapped Files",
-        f"{len(unmapped_owner_export):,}",
-    )
 
 
 # ============================================================
