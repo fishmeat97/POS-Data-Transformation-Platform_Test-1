@@ -13766,53 +13766,51 @@ if unmatched_upload_count > 0:
 
 
 # ============================================================
-# 31. FILE UPLOAD STATUS
+# FILE UPLOAD STATUS
+# Technical detail only
 # ============================================================
 
-st.markdown(
-    "#### 📁 檔案上傳狀況"
-)
+with st.expander(
+    "📁 檔案上傳狀況 / Processing Log",
+    expanded=False,
+):
 
-
-upload_health_columns = [
-    "檔案",
-    "辨識格式",
-    "狀態",
-    "原始筆數",
-    "業務代號",
-    "合約編號",
-    "年月",
-    "店家編號",
-    "分店/Rawdata Name",
-    "檔名格式",
-    "錯誤",
-]
-
-
-upload_health_columns = [
-    column
-    for column
-    in upload_health_columns
-    if column
-    in upload_log.columns
-]
-
-
-upload_health = (
-    upload_log[
-        upload_health_columns
+    upload_health_columns = [
+        "檔案",
+        "辨識格式",
+        "狀態",
+        "原始筆數",
+        "業務代號",
+        "合約編號",
+        "年月",
+        "店家編號",
+        "分店/Rawdata Name",
+        "檔名格式",
+        "錯誤",
     ]
-    .copy()
-)
 
 
-st.dataframe(
-    upload_health,
-    use_container_width=True,
-    hide_index=True,
-    height=400,
-)
+    upload_health_columns = [
+        column
+        for column in upload_health_columns
+        if column in upload_log.columns
+    ]
 
+
+    upload_health = (
+        upload_log[
+            upload_health_columns
+        ]
+        .copy()
+    )
+
+
+    st.dataframe(
+        upload_health,
+        use_container_width=True,
+        hide_index=True,
+        height=400,
+    )
 
 # ============================================================
 # 32. FILE FAILURE WARNING
