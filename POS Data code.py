@@ -14842,8 +14842,6 @@ export_dataframes = [
     sku_unmapped_export,
     both_unmapped_export,
     audit_export,
-    ownership_audit,
-    unmapped_owner_export,
     unmatched_upload_export,
     customer_duplicates,
     sku_duplicates,
