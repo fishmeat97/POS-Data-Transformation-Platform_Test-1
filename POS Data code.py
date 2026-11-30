@@ -509,62 +509,307 @@ def norm_id_key(value):
 # Rawdata Name / Branch
 # ============================================================
 def parse_filename(filename):
-    stem = clean_file_label(filename)
+
+    # ========================================================
+    # 1. Original uploaded filename
+    # ========================================================
+
+    original_filename = Path(
+        filename
+    ).name
+
+
+    # Remove extension
+    stem = Path(
+        original_filename
+    ).stem
+
+
+    # Remove Streamlit duplicate suffix
+    #
+    # Example:
+    # abc(1).xlsx
+    # abc(2).xlsx
+    # ========================================================
+
+    stem = re.sub(
+        r"\(\d+\)$",
+        "",
+        stem,
+    ).strip()
+
+
+    # ========================================================
+    # 2. Split Filename
+    #
+    # Expected:
+    #
+    # SalesID_ContractJDE_YYYYMM_OutletNo_RawdataName
+    # ========================================================
 
     parts = [
         p.strip()
-        for p in stem.split("_")
-        if p.strip()
+        for p
+        in stem.split("_")
     ]
 
-    sales_id = parts[0] if len(parts) > 0 else ""
-    contract_jde = parts[1] if len(parts) > 1 else ""
-    period = parts[2] if len(parts) > 2 else ""
-    outlet_no = parts[3] if len(parts) > 3 else ""
-    rawdata_name = "_".join(parts[4:]) if len(parts) > 4 else ""
+
+    sales_id = (
+        parts[0]
+        if len(parts) > 0
+        else ""
+    )
+
+
+    contract_jde = (
+        parts[1]
+        if len(parts) > 1
+        else ""
+    )
+
+
+    period = (
+        parts[2]
+        if len(parts) > 2
+        else ""
+    )
+
+
+    outlet_no = (
+        parts[3]
+        if len(parts) > 3
+        else ""
+    )
+
+
+    rawdata_name = (
+        "_".join(
+            parts[4:]
+        ).strip()
+        if len(parts) > 4
+        else ""
+    )
+
+
+    # ========================================================
+    # 3. Validate Period
+    # ========================================================
 
     year = None
     month = None
 
-    digits = re.sub(r"\D", "", period)
 
+    period_digits = re.sub(
+        r"\D",
+        "",
+        period,
+    )
+
+
+    # --------------------------------------------------------
     # YYYYMM
-    if len(digits) == 6:
-        y = int(digits[:4])
-        m = int(digits[4:])
+    #
+    # Example:
+    # 202610
+    # --------------------------------------------------------
 
-        if 1900 <= y <= 2200 and 1 <= m <= 12:
-            year = y
-            month = m
+    if len(period_digits) == 6:
 
-    # ROC date, e.g. 11509
-    elif len(digits) == 5:
-        y = int(digits[:3]) + 1911
-        m = int(digits[3:])
+        try:
 
-        if 1 <= m <= 12:
-            year = y
-            month = m
+            y = int(
+                period_digits[:4]
+            )
 
-    ok = all([
-        sales_id,
-        contract_jde,
-        outlet_no,
-        year,
-        month,
-    ])
+
+            m = int(
+                period_digits[4:]
+            )
+
+
+            if (
+                1900 <= y <= 2200
+                and
+                1 <= m <= 12
+            ):
+
+                year = y
+                month = m
+
+
+        except Exception:
+
+            pass
+
+
+    # --------------------------------------------------------
+    # ROC YYYMM
+    #
+    # Example:
+    # 11510
+    # --------------------------------------------------------
+
+    elif len(period_digits) == 5:
+
+        try:
+
+            y = (
+                int(
+                    period_digits[:3]
+                )
+                + 1911
+            )
+
+
+            m = int(
+                period_digits[3:]
+            )
+
+
+            if (
+                1 <= m <= 12
+            ):
+
+                year = y
+                month = m
+
+
+        except Exception:
+
+            pass
+
+
+    # ========================================================
+    # 4. Filename Validation
+    #
+    # IMPORTANT:
+    # This validation is based ONLY on uploaded filename.
+    # ========================================================
+
+    filename_issues = []
+
+
+    # --------------------------------------------------------
+    # Minimum structure
+    #
+    # Need at least:
+    # Sales ID
+    # Contract JDE
+    # Period
+    # Outlet No
+    # --------------------------------------------------------
+
+    if len(parts) < 4:
+
+        filename_issues.append(
+            "檔名欄位不足"
+        )
+
+
+    # --------------------------------------------------------
+    # Sales ID
+    # --------------------------------------------------------
+
+    if not sales_id:
+
+        filename_issues.append(
+            "缺少業務代號"
+        )
+
+
+    # --------------------------------------------------------
+    # Contract JDE
+    # --------------------------------------------------------
+
+    if not contract_jde:
+
+        filename_issues.append(
+            "缺少合約編號"
+        )
+
+
+    # --------------------------------------------------------
+    # Period
+    # --------------------------------------------------------
+
+    if (
+        year is None
+        or
+        month is None
+    ):
+
+        filename_issues.append(
+            "年月格式錯誤"
+        )
+
+
+    # --------------------------------------------------------
+    # Outlet No
+    # --------------------------------------------------------
+
+    if not outlet_no:
+
+        filename_issues.append(
+            "缺少店家編號"
+        )
+
+
+    # ========================================================
+    # 5. Final Filename Status
+    # ========================================================
+
+    filename_status = (
+        "OK"
+        if not filename_issues
+        else "CHECK"
+    )
+
+
+    filename_error = (
+        ""
+        if not filename_issues
+        else " / ".join(
+            filename_issues
+        )
+    )
+
+
+    # ========================================================
+    # 6. Return
+    # ========================================================
 
     return {
-        "FILE_SALES_ID": sales_id,
-        "FILE_CONTRACT_JDE": contract_jde,
-        "FILE_PERIOD": period,
-        "FILE_OUTLET_NO": outlet_no,
-        "FILE_RAWDATA_NAME": rawdata_name,
-        "YEAR": year,
-        "MONTH": month,
-        "FILENAME_STATUS": "OK" if ok else "CHECK",
-    }
 
+        "FILE_SALES_ID":
+            sales_id,
+
+        "FILE_CONTRACT_JDE":
+            contract_jde,
+
+        "FILE_PERIOD":
+            period,
+
+        "FILE_OUTLET_NO":
+            outlet_no,
+
+        "FILE_RAWDATA_NAME":
+            rawdata_name,
+
+        "YEAR":
+            year,
+
+        "MONTH":
+            month,
+
+        "FILENAME_STATUS":
+            filename_status,
+
+        "FILENAME_ERROR":
+            filename_error,
+
+        "ORIGINAL_FILENAME":
+            original_filename,
+    }
 
 # ============================================================
 # File Readers
