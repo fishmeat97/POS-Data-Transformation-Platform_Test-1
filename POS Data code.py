@@ -13837,7 +13837,7 @@ if len(
 
 
 # ============================================================
-# 33. DATA QUALITY EXCEPTIONS
+# DATA QUALITY EXCEPTIONS
 # ============================================================
 
 st.markdown(
@@ -13845,52 +13845,68 @@ st.markdown(
 )
 
 
-filename_error_count = int(
-    (
-        upload_log[
-            "檔名格式"
-        ]
-        != "OK"
-    )
-    .sum()
+exception_count = (
+    customer_unmapped
+    +
+    sku_unmapped
+    +
+    filename_error_count
+    +
+    unmatched_upload_count
 )
 
 
-e1, e2, e3, e4 = (
-    st.columns(4)
-)
+if exception_count == 0:
 
+    st.success(
+        "No data quality exceptions detected."
+    )
 
-with e1:
+else:
 
-    st.metric(
-        "🍾 SKU Unmapped",
-        f"{sku_unmapped:,}",
+    st.warning(
+        f"{exception_count:,} 個資料品質問題需要檢查。"
     )
 
 
-with e2:
+    with st.expander(
+        "查看 Data Quality Exceptions",
+        expanded=False,
+    ):
 
-    st.metric(
-        "🍪 Customer Unmapped",
-        f"{customer_unmapped:,}",
-    )
-
-
-with e3:
-
-    st.metric(
-        "📄 檔名格式異常",
-        f"{filename_error_count:,}",
-    )
+        e1, e2, e3, e4 = st.columns(4)
 
 
-with e4:
+        with e1:
 
-    st.metric(
-        "⚠️ Submission Unmatched",
-        f"{unmatched_upload_count:,}",
-    )
+            st.metric(
+                "Customer Unmapped",
+                f"{customer_unmapped:,}",
+            )
+
+
+        with e2:
+
+            st.metric(
+                "SKU Unmapped",
+                f"{sku_unmapped:,}",
+            )
+
+
+        with e3:
+
+            st.metric(
+                "Filename Issues",
+                f"{filename_error_count:,}",
+            )
+
+
+        with e4:
+
+            st.metric(
+                "Submission Unmatched",
+                f"{unmatched_upload_count:,}",
+            )
 
 
 # ============================================================
