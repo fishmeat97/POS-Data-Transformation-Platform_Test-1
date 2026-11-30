@@ -13830,15 +13830,16 @@ if not sales_submission.empty:
 
 
 # ============================================================
-# 26. DISPLAY SALES SUBMISSION
+# SALES SUBMISSION PROGRESS
+# Compact Display
 # ============================================================
 
 st.markdown(
-    "####  👀業務繳交進度"
+    "#### 👥 業務繳交進度"
 )
 
 
-st.dataframe(
+sales_progress_display = (
     sales_submission[
         [
             "Sales ID",
@@ -13848,12 +13849,98 @@ st.dataframe(
             "失敗",
             "未繳",
             "完成率",
+            "狀態",
         ]
-    ],
-    use_container_width=True,
-    hide_index=True,
+    ]
+    .copy()
 )
 
+
+# ============================================================
+# Dynamic table height
+# ============================================================
+
+table_height = min(
+    420,
+    max(
+        160,
+        38 + len(sales_progress_display) * 35,
+    ),
+)
+
+
+# ============================================================
+# Compact layout
+# ============================================================
+
+col1, col2 = st.columns(
+    [3, 2],
+)
+
+
+with col1:
+
+    st.dataframe(
+        sales_progress_display,
+        hide_index=True,
+        height=table_height,
+        width="stretch",
+
+        column_config={
+
+            "Sales ID":
+                st.column_config.TextColumn(
+                    "Sales ID",
+                    width="small",
+                ),
+
+            "Sales":
+                st.column_config.TextColumn(
+                    "業務員",
+                    width="medium",
+                ),
+
+            "應繳":
+                st.column_config.NumberColumn(
+                    "應繳",
+                    width="small",
+                    format="%d",
+                ),
+
+            "成功":
+                st.column_config.NumberColumn(
+                    "成功",
+                    width="small",
+                    format="%d",
+                ),
+
+            "失敗":
+                st.column_config.NumberColumn(
+                    "失敗",
+                    width="small",
+                    format="%d",
+                ),
+
+            "未繳":
+                st.column_config.NumberColumn(
+                    "未繳",
+                    width="small",
+                    format="%d",
+                ),
+
+            "完成率":
+                st.column_config.TextColumn(
+                    "完成率",
+                    width="small",
+                ),
+
+            "狀態":
+                st.column_config.TextColumn(
+                    "狀態",
+                    width="medium",
+                ),
+        },
+    )
 
 
 # ============================================================
