@@ -14892,6 +14892,16 @@ else:
 #
 # 避免 Excel / Arrow serialization 問題
 # ============================================================
+filename_error_count = int(
+    (
+        upload_log[
+            "檔名格式"
+        ]
+        != "OK"
+    )
+    .sum()
+)
+
 
 export_dataframes = [
     final_report,
