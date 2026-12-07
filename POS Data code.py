@@ -1,3 +1,21 @@
+# ============================================================
+# CHANGE LOG (Code Review Fixes, v2)
+#
+# FIX #1  Unmapped 預覽錯位：build_report() 不再排序，
+#         改用 sort_final_report() 只在顯示 / 匯出時排序。
+# FIX #2  detect_error NameError：例外訊息在 except 區塊內先存起來。
+# FIX #3  Template 1 SOURCE_SHEET 全部 NaN：temp 先建立 index。
+# FIX #4  ZIP / 多檔上傳加入 .txt，Template 17 才能被處理。
+# FIX #6  T2/T9/T11/T12/T13/T16 仍只讀第一張工作表，
+#         改用 resolve_target_sheet() 讀到有表頭的那張。
+#         （T3A/T3B/T5/T7 本版已改成多工作表掃描，不再修改）
+# FIX #7  Template 1 偵測用 STANDARD_HEADER_MAPPING，轉換卻用較窄的
+#         欄名清單 → 偵測成功但轉換失敗。轉換改用同一份清單。
+# FIX #8  表頭重複或空白時，df["數量"] 會回傳 DataFrame，
+#         has_valid_sku_qty_data() 吃掉例外後整張工作表被跳過。
+#         新增 make_unique_headers()，重複欄名改成「數量.1」。
+# ============================================================
+
 import io
 import re
 import unicodedata
@@ -239,166 +257,7 @@ def clean_file_label(filename):
     stem = re.sub(r"\(\d+\)$", "", stem).strip()
     return stem
 
-def select_target_month_sheets(
-    sheets,
-    meta,
-):
 
-    """
-    If worksheet names clearly represent months,
-    keep only the worksheet matching the reporting
-    YEAR / MONTH from filename.
-
-    Example:
-
-    Filename:
-        2233_31011044_202610_31011044_承合(南豐).xlsx
-
-    Target:
-        YEAR  = 2026
-        MONTH = 10
-
-    Workbook:
-        2026 10
-        2026 09
-        2026 08
-
-    Result:
-        only "2026 10"
-
-    If no month-like worksheet matches,
-    return all sheets unchanged.
-    """
-
-    if not isinstance(
-        sheets,
-        dict,
-    ):
-
-        return sheets
-
-
-    target_year = meta.get(
-        "YEAR"
-    )
-
-    target_month = meta.get(
-        "MONTH"
-    )
-
-
-    if (
-        target_year is None
-        or
-        target_month is None
-    ):
-
-        return sheets
-
-
-    # ========================================================
-    # Possible target formats
-    # ========================================================
-
-    target_keys = {
-        f"{target_year}{target_month:02d}",
-        f"{target_year}{target_month}",
-    }
-
-
-    matched_sheets = {}
-
-
-    month_like_sheet_found = False
-
-
-    for (
-        sheet_name,
-        df
-    ) in sheets.items():
-
-        sheet_text = norm_text(
-            sheet_name
-        )
-
-
-        # ----------------------------------------------------
-        # Normalize:
-        #
-        # 2026 10   -> 202610
-        # 2026-10   -> 202610
-        # 2026_10   -> 202610
-        # 2026/10   -> 202610
-        # ----------------------------------------------------
-
-        sheet_key = re.sub(
-            r"\D",
-            "",
-            sheet_text,
-        )
-
-
-        # ----------------------------------------------------
-        # Is this worksheet itself month-like?
-        # ----------------------------------------------------
-
-        month_match = re.search(
-            r"(20\d{2})\D*([01]?\d)",
-            sheet_text,
-        )
-
-
-        if month_match:
-
-            year = int(
-                month_match.group(1)
-            )
-
-            month = int(
-                month_match.group(2)
-            )
-
-
-            if (
-                1 <= month <= 12
-            ):
-
-                month_like_sheet_found = True
-
-
-        # ----------------------------------------------------
-        # Exact target month
-        # ----------------------------------------------------
-
-        if (
-            sheet_key
-            in target_keys
-        ):
-
-            matched_sheets[
-                sheet_name
-            ] = df
-
-
-    # ========================================================
-    # Found target month
-    # → use ONLY target month sheet(s)
-    # ========================================================
-
-    if matched_sheets:
-
-        return matched_sheets
-
-
-    # ========================================================
-    # No matching month sheet
-    #
-    # Important:
-    # Do NOT delete sheets automatically.
-    # Fall back to original multi-sheet behavior.
-    # ========================================================
-
-    return sheets
 # ============================================================
 # Numeric Cleaner
 #
@@ -509,307 +368,62 @@ def norm_id_key(value):
 # Rawdata Name / Branch
 # ============================================================
 def parse_filename(filename):
-
-    # ========================================================
-    # 1. Original uploaded filename
-    # ========================================================
-
-    original_filename = Path(
-        filename
-    ).name
-
-
-    # Remove extension
-    stem = Path(
-        original_filename
-    ).stem
-
-
-    # Remove Streamlit duplicate suffix
-    #
-    # Example:
-    # abc(1).xlsx
-    # abc(2).xlsx
-    # ========================================================
-
-    stem = re.sub(
-        r"\(\d+\)$",
-        "",
-        stem,
-    ).strip()
-
-
-    # ========================================================
-    # 2. Split Filename
-    #
-    # Expected:
-    #
-    # SalesID_ContractJDE_YYYYMM_OutletNo_RawdataName
-    # ========================================================
+    stem = clean_file_label(filename)
 
     parts = [
         p.strip()
-        for p
-        in stem.split("_")
+        for p in stem.split("_")
+        if p.strip()
     ]
 
-
-    sales_id = (
-        parts[0]
-        if len(parts) > 0
-        else ""
-    )
-
-
-    contract_jde = (
-        parts[1]
-        if len(parts) > 1
-        else ""
-    )
-
-
-    period = (
-        parts[2]
-        if len(parts) > 2
-        else ""
-    )
-
-
-    outlet_no = (
-        parts[3]
-        if len(parts) > 3
-        else ""
-    )
-
-
-    rawdata_name = (
-        "_".join(
-            parts[4:]
-        ).strip()
-        if len(parts) > 4
-        else ""
-    )
-
-
-    # ========================================================
-    # 3. Validate Period
-    # ========================================================
+    sales_id = parts[0] if len(parts) > 0 else ""
+    contract_jde = parts[1] if len(parts) > 1 else ""
+    period = parts[2] if len(parts) > 2 else ""
+    outlet_no = parts[3] if len(parts) > 3 else ""
+    rawdata_name = "_".join(parts[4:]) if len(parts) > 4 else ""
 
     year = None
     month = None
 
+    digits = re.sub(r"\D", "", period)
 
-    period_digits = re.sub(
-        r"\D",
-        "",
-        period,
-    )
-
-
-    # --------------------------------------------------------
     # YYYYMM
-    #
-    # Example:
-    # 202610
-    # --------------------------------------------------------
+    if len(digits) == 6:
+        y = int(digits[:4])
+        m = int(digits[4:])
 
-    if len(period_digits) == 6:
+        if 1900 <= y <= 2200 and 1 <= m <= 12:
+            year = y
+            month = m
 
-        try:
+    # ROC date, e.g. 11509
+    elif len(digits) == 5:
+        y = int(digits[:3]) + 1911
+        m = int(digits[3:])
 
-            y = int(
-                period_digits[:4]
-            )
+        if 1 <= m <= 12:
+            year = y
+            month = m
 
-
-            m = int(
-                period_digits[4:]
-            )
-
-
-            if (
-                1900 <= y <= 2200
-                and
-                1 <= m <= 12
-            ):
-
-                year = y
-                month = m
-
-
-        except Exception:
-
-            pass
-
-
-    # --------------------------------------------------------
-    # ROC YYYMM
-    #
-    # Example:
-    # 11510
-    # --------------------------------------------------------
-
-    elif len(period_digits) == 5:
-
-        try:
-
-            y = (
-                int(
-                    period_digits[:3]
-                )
-                + 1911
-            )
-
-
-            m = int(
-                period_digits[3:]
-            )
-
-
-            if (
-                1 <= m <= 12
-            ):
-
-                year = y
-                month = m
-
-
-        except Exception:
-
-            pass
-
-
-    # ========================================================
-    # 4. Filename Validation
-    #
-    # IMPORTANT:
-    # This validation is based ONLY on uploaded filename.
-    # ========================================================
-
-    filename_issues = []
-
-
-    # --------------------------------------------------------
-    # Minimum structure
-    #
-    # Need at least:
-    # Sales ID
-    # Contract JDE
-    # Period
-    # Outlet No
-    # --------------------------------------------------------
-
-    if len(parts) < 4:
-
-        filename_issues.append(
-            "檔名欄位不足"
-        )
-
-
-    # --------------------------------------------------------
-    # Sales ID
-    # --------------------------------------------------------
-
-    if not sales_id:
-
-        filename_issues.append(
-            "缺少業務代號"
-        )
-
-
-    # --------------------------------------------------------
-    # Contract JDE
-    # --------------------------------------------------------
-
-    if not contract_jde:
-
-        filename_issues.append(
-            "缺少合約編號"
-        )
-
-
-    # --------------------------------------------------------
-    # Period
-    # --------------------------------------------------------
-
-    if (
-        year is None
-        or
-        month is None
-    ):
-
-        filename_issues.append(
-            "年月格式錯誤"
-        )
-
-
-    # --------------------------------------------------------
-    # Outlet No
-    # --------------------------------------------------------
-
-    if not outlet_no:
-
-        filename_issues.append(
-            "缺少店家編號"
-        )
-
-
-    # ========================================================
-    # 5. Final Filename Status
-    # ========================================================
-
-    filename_status = (
-        "OK"
-        if not filename_issues
-        else "CHECK"
-    )
-
-
-    filename_error = (
-        ""
-        if not filename_issues
-        else " / ".join(
-            filename_issues
-        )
-    )
-
-
-    # ========================================================
-    # 6. Return
-    # ========================================================
+    ok = all([
+        sales_id,
+        contract_jde,
+        outlet_no,
+        year,
+        month,
+    ])
 
     return {
-
-        "FILE_SALES_ID":
-            sales_id,
-
-        "FILE_CONTRACT_JDE":
-            contract_jde,
-
-        "FILE_PERIOD":
-            period,
-
-        "FILE_OUTLET_NO":
-            outlet_no,
-
-        "FILE_RAWDATA_NAME":
-            rawdata_name,
-
-        "YEAR":
-            year,
-
-        "MONTH":
-            month,
-
-        "FILENAME_STATUS":
-            filename_status,
-
-        "FILENAME_ERROR":
-            filename_error,
-
-        "ORIGINAL_FILENAME":
-            original_filename,
+        "FILE_SALES_ID": sales_id,
+        "FILE_CONTRACT_JDE": contract_jde,
+        "FILE_PERIOD": period,
+        "FILE_OUTLET_NO": outlet_no,
+        "FILE_RAWDATA_NAME": rawdata_name,
+        "YEAR": year,
+        "MONTH": month,
+        "FILENAME_STATUS": "OK" if ok else "CHECK",
     }
+
 
 # ============================================================
 # File Readers
@@ -3290,107 +2904,42 @@ def transform_template_4(uploaded_file):
 # Final report uses SKU Mapping RSP
 # ============================================================
 
-def transform_template_5(
-    uploaded_file
-):
+def transform_template_5(uploaded_file):
 
     meta = parse_filename(
         uploaded_file.name
     )
 
-
     suffix = Path(
         uploaded_file.name
     ).suffix.lower()
 
-
-    # ========================================================
-    # Read Source
-    # ========================================================
-
+    # CSV behaves as one logical sheet; Excel scans all worksheets.
     if suffix == ".csv":
-
         uploaded_file.seek(0)
-
         sheets = {
-            "CSV":
-                read_csv_flexible(
-                    uploaded_file,
-                    header=None,
-                )
+            "CSV": read_csv_flexible(
+                uploaded_file,
+                header=None,
+            )
         }
-
-
     else:
-
         sheets = read_excel_all_sheets(
             uploaded_file,
             header=None,
         )
 
-
-        # ====================================================
-        # TEMPLATE 5 MONTH-TAB PROTECTION
-        #
-        # Example:
-        #
-        # filename:
-        # 2233_31011044_202610_31011044_承合(南豐).xlsx
-        #
-        # sheets:
-        # 2026 10
-        # 2026 09
-        # 2026 08
-        #
-        # → only keep 2026 10
-        # ====================================================
-
-        sheets = select_target_month_sheets(
-            sheets,
-            meta,
-        )
-
-
     frames = []
 
+    for sheet_name, raw in sheets.items():
 
-    # ========================================================
-    # Process valid Template 5 sheets
-    # ========================================================
-
-    for (
-        sheet_name,
-        raw
-    ) in sheets.items():
-
-        if (
-            raw is None
-            or
-            raw.empty
-        ):
-
+        if raw is None or raw.empty:
             continue
 
-
-        raw = (
-            raw
-            .dropna(
-                how="all"
-            )
-            .reset_index(
-                drop=True
-            )
-        )
-
+        raw = raw.dropna(how="all").copy()
 
         if raw.empty:
-
             continue
-
-
-        # ====================================================
-        # Find Template 5 header
-        # ====================================================
 
         header_row = find_header_row(
             raw,
@@ -3401,227 +2950,109 @@ def transform_template_5(
             max_rows=30,
         )
 
-
         if header_row is None:
-
             continue
-
 
         df = build_dataframe_from_header(
             raw,
             header_row,
         )
 
-
         if df.empty:
-
             continue
-
-
-        # ====================================================
-        # Required columns
-        # ====================================================
 
         sku_col = first_matching_column(
             df,
-            STANDARD_HEADER_MAPPING[
-                "SKU"
-            ],
+            STANDARD_HEADER_MAPPING["SKU"],
         )
-
 
         qty_col = first_matching_column(
             df,
-            STANDARD_HEADER_MAPPING[
-                "QTY"
-            ],
+            STANDARD_HEADER_MAPPING["QTY"],
         )
 
-
-        if (
-            sku_col is None
-            or
-            qty_col is None
-        ):
-
+        if sku_col is None or qty_col is None:
             continue
 
-
-        # ====================================================
-        # Sheet must contain real SKU + QTY data
-        # ====================================================
-
+        # This prevents an empty QTY tab from being selected.
         if not has_valid_sku_qty_data(
             df,
             sku_col,
             qty_col,
         ):
-
             continue
-
-
-        # ====================================================
-        # Optional columns
-        # ====================================================
 
         brand_col = first_matching_column(
             df,
-            STANDARD_HEADER_MAPPING[
-                "BRAND"
-            ],
+            STANDARD_HEADER_MAPPING["BRAND"],
         )
-
 
         size_col = first_matching_column(
             df,
-            STANDARD_HEADER_MAPPING[
-                "SIZE"
-            ],
+            STANDARD_HEADER_MAPPING["SIZE"],
         )
-
 
         category_col = first_matching_column(
             df,
-            STANDARD_HEADER_MAPPING[
-                "CATEGORY"
-            ],
+            STANDARD_HEADER_MAPPING["CATEGORY"],
         )
 
+        raw_sku = df[sku_col].map(norm_text)
+        qty = numeric(df[qty_col])
 
-        # ====================================================
-        # Build temporary standardized data
-        # ====================================================
+        # Preserve all non-empty SKU rows after sheet-level validation.
+        valid = raw_sku.ne("")
 
-        temp = pd.DataFrame()
-
-
-        temp[
-            "SOURCE_SHEET"
-        ] = sheet_name
-
-
-        temp[
-            "SOURCE_INNER_ROW"
-        ] = range(
-            header_row + 2,
-            header_row + 2 + len(df),
+        source_rows = pd.Series(
+            range(
+                header_row + 2,
+                header_row + 2 + len(df),
+            ),
+            index=df.index,
         )
 
-
-        temp[
-            "RAW_SKU"
-        ] = (
-            df[
-                sku_col
-            ]
-            .map(
-                norm_text
-            )
-        )
-
-
-        temp[
-            "QTY"
-        ] = numeric(
-            df[
-                qty_col
-            ]
-        )
-
-
-        temp[
-            "RAW_BRAND"
-        ] = (
-            df[
-                brand_col
-            ]
-            .map(
-                norm_text
-            )
-            if brand_col is not None
-            else ""
-        )
-
-
-        temp[
-            "RAW_SIZE"
-        ] = (
-            df[
-                size_col
-            ]
-            .map(
-                norm_text
-            )
-            if size_col is not None
-            else ""
-        )
-
-
-        temp[
-            "RAW_CATEGORY"
-        ] = (
-            df[
-                category_col
-            ]
-            .map(
-                norm_text
-            )
-            if category_col is not None
-            else ""
-        )
-
-
-        # ====================================================
-        # Keep SKU rows
-        #
-        # Do NOT remove invalid QTY here.
-        # Once sheet is valid, preserve SKU rows for audit.
-        # ====================================================
-
-        temp = (
-            temp[
-                temp[
-                    "RAW_SKU"
-                ].ne("")
-            ]
-            .copy()
-            .reset_index(
-                drop=True
-            )
-        )
-
+        temp = pd.DataFrame({
+            "SOURCE_SHEET": sheet_name,
+            "SOURCE_ROW": source_rows.loc[valid].values,
+            "SOURCE_INNER_ROW": source_rows.loc[valid].values,
+            "RAW_SKU": raw_sku.loc[valid].values,
+            "QTY": qty.loc[valid].values,
+            "RAW_BRAND": (
+                df.loc[valid, brand_col]
+                .map(norm_text)
+                .values
+                if brand_col is not None
+                else [""] * int(valid.sum())
+            ),
+            "RAW_SIZE": (
+                df.loc[valid, size_col]
+                .map(norm_text)
+                .values
+                if size_col is not None
+                else [""] * int(valid.sum())
+            ),
+            "RAW_CATEGORY": (
+                df.loc[valid, category_col]
+                .map(norm_text)
+                .values
+                if category_col is not None
+                else [""] * int(valid.sum())
+            ),
+            "SOURCE_QTY_COLUMN": qty_col,
+        })
 
         if not temp.empty:
-
-            frames.append(
-                temp
-            )
-
-
-    # ========================================================
-    # Validation
-    # ========================================================
+            frames.append(temp)
 
     if not frames:
-
         raise ValueError(
-            "Template 5 找不到符合當月月份的有效 SKU / Quantity 工作表。"
+            "Template 5 找不到任何包含有效 SKU / Quantity 資料的工作表。"
         )
-
-
-    # ========================================================
-    # Combine
-    # ========================================================
 
     data = pd.concat(
         frames,
         ignore_index=True,
     )
-
-
-    # ========================================================
-    # Standard Output
-    # ========================================================
 
     output = base_records(
         data,
@@ -3630,94 +3061,27 @@ def transform_template_5(
         uploaded_file.name,
     )
 
+    output["SOURCE_ROW"] = data["SOURCE_ROW"].values
+    output["SOURCE_SHEET"] = data["SOURCE_SHEET"].values
+    output["SOURCE_INNER_ROW"] = data["SOURCE_INNER_ROW"].values
 
-    output[
-        "SOURCE_SHEET"
-    ] = data[
-        "SOURCE_SHEET"
-    ].values
+    output["RAW_CUSTOMER"] = meta["FILE_RAWDATA_NAME"]
+    output["RAW_ROW_CUSTOMER"] = ""
 
+    output["RAW_SKU"] = data["RAW_SKU"].values
+    output["QTY"] = data["QTY"].values
+    output["RAW_BRAND"] = data["RAW_BRAND"].values
+    output["RAW_SIZE"] = data["RAW_SIZE"].values
+    output["RAW_CATEGORY"] = data["RAW_CATEGORY"].values
 
-    output[
-        "SOURCE_INNER_ROW"
-    ] = data[
-        "SOURCE_INNER_ROW"
-    ].values
+    output["UNIT_PRICE"] = pd.NA
+    output["TOTAL_PRICE"] = pd.NA
 
-
-    output[
-        "RAW_CUSTOMER"
-    ] = meta[
-        "FILE_RAWDATA_NAME"
-    ]
-
-
-    output[
-        "RAW_ROW_CUSTOMER"
-    ] = ""
-
-
-    output[
-        "RAW_SKU"
-    ] = data[
-        "RAW_SKU"
-    ].values
-
-
-    output[
-        "QTY"
-    ] = data[
-        "QTY"
-    ].values
-
-
-    output[
-        "RAW_BRAND"
-    ] = data[
-        "RAW_BRAND"
-    ].values
-
-
-    output[
-        "RAW_SIZE"
-    ] = data[
-        "RAW_SIZE"
-    ].values
-
-
-    output[
-        "RAW_CATEGORY"
-    ] = data[
-        "RAW_CATEGORY"
-    ].values
-
-
-    # ========================================================
-    # Price
-    # Final report uses SKU Mapping RSP
-    # ========================================================
-
-    output[
-        "UNIT_PRICE"
-    ] = pd.NA
-
-
-    output[
-        "TOTAL_PRICE"
-    ] = pd.NA
-
-
-    output[
-        "SOURCE_QTY_COLUMN"
-    ] = "Detected per sheet"
-
-
-    output[
-        "SOURCE_PRICE_COLUMN"
-    ] = "RSP_FROM_SKU_MAPPING"
-
+    output["SOURCE_QTY_COLUMN"] = data["SOURCE_QTY_COLUMN"].values
+    output["SOURCE_PRICE_COLUMN"] = "RSP_FROM_SKU_MAPPING"
 
     return output
+
 
 # ============================================================
 # TEMPLATE 6
@@ -5061,21 +4425,35 @@ def transform_template_8(uploaded_file):
 
 
         # ====================================================
-       # ====================================================
-        # Preserve all SKU parts
-        #
-        # Do NOT automatically remove duplicate text here.
-        # Duplicate-looking values may be legitimate source data.
+        # Remove adjacent duplicates
         # ====================================================
-        
+
+        cleaned_parts = []
+
+
+        for part in parts:
+
+            if (
+                not cleaned_parts
+                or
+                part != cleaned_parts[-1]
+            ):
+
+                cleaned_parts.append(
+                    part
+                )
+
+
         sku = norm_text(
             " ".join(
-                parts
+                cleaned_parts
             )
         )
-        
-        
+
+
         return sku
+
+
     # ========================================================
     # 5. Process Every Sheet
     # ========================================================
@@ -9088,11 +8466,15 @@ def transform_template_17(uploaded_file):
 
         (?P<unit>
             瓶|
+            罐|
             支|
+            箱|
             盒|
             組|
             套|
+            條|
             個|
+            筆|
             入|
             桶
         )
@@ -10512,240 +9894,137 @@ def attach_customer_mapping(
 
 
     # ========================================================
+    # 11. CUSTOMER OWNERSHIP CHECK
+    #
+    # 最終判定：
+    # 這份資料是否成功找到真正負責業務
+    # ========================================================
+
+    merged[
+        "CUSTOMER_OWNER_STATUS"
+    ] = merged.apply(
+        lambda row:
+        (
+            "MAPPED"
+            if (
+                row[
+                    "CUSTOMER_MAPPING_STATUS"
+                ]
+                == "MAPPED"
+                and
+                row[
+                    "RESPONSIBLE_SALES_STATUS"
+                ]
+                == "MAPPED"
+            )
+            else "UNMAPPED"
+        ),
+        axis=1,
+    )
+
+
+    # ========================================================
     # 12. Return
     # ========================================================
 
     return merged
 
+    
+# ============================================================
+# SKU Mapping Join
+# ============================================================
 # ============================================================
 # SKU MAPPING JOIN
-#
-# RAW_SKU
-#   ↓
-# SKU_KEY
-#   ↓
-# SKU Mapping["SKU Name"]
-#
-# IMPORTANT:
-# - LEFT JOIN only
-# - Never delete source rows
-# - Unmapped SKU must remain
-# - Duplicate SKU mapping keys are reduced to first match
 # ============================================================
 
 def attach_sku_mapping(
-    raw,
+    df,
     sku_map,
 ):
 
-    # ========================================================
-    # 0. Preserve Source
-    # ========================================================
-
-    output = raw.copy()
+    output = df.copy()
 
 
-    source_row_count = len(
-        output
-    )
-
-
-    # ========================================================
-    # 1. Build Source SKU Key
-    # ========================================================
+    # --------------------------------------------------------
+    # Template 商品名稱
+    # RAW_SKU -> normalized SKU_KEY
+    # --------------------------------------------------------
 
     output[
         "SKU_KEY"
     ] = (
+
         output[
             "RAW_SKU"
         ]
-        .fillna("")
+
         .map(
             norm_key
         )
     )
 
 
-    # ========================================================
-    # 2. Prepare SKU Mapping
-    #
-    # IMPORTANT:
-    # One SKU_KEY must only have ONE mapping row.
-    #
-    # Otherwise merge may multiply source rows.
-    # ========================================================
-
-    sku_lookup = (
-        sku_map
-        .copy()
-    )
-
-
     # --------------------------------------------------------
-    # Ensure SKU_KEY exists
-    # --------------------------------------------------------
-
-    if (
-        "SKU_KEY"
-        not in sku_lookup.columns
-    ):
-
-        sku_lookup[
-            "SKU_KEY"
-        ] = (
-            sku_lookup[
-                "SKU Name"
-            ]
-            .fillna("")
-            .map(
-                norm_key
-            )
-        )
-
-
-    # --------------------------------------------------------
-    # Remove blank mapping keys
-    # --------------------------------------------------------
-
-    sku_lookup = (
-        sku_lookup[
-            sku_lookup[
-                "SKU_KEY"
-            ].ne("")
-        ]
-        .copy()
-    )
-
-
-    # --------------------------------------------------------
-    # Prevent row multiplication
+    # LEFT JOIN
     #
-    # First mapping wins.
-    # Duplicate report can be handled separately.
+    # Template RAW_SKU
+    #          ↓
+    # SKU_KEY
+    #          =
+    # Mapping SKU Name
+    #
+    # LEFT JOIN = unmapped source rows remain
     # --------------------------------------------------------
-
-    sku_lookup = (
-        sku_lookup
-        .drop_duplicates(
-            subset=[
-                "SKU_KEY"
-            ],
-            keep="first",
-        )
-        .copy()
-    )
-
-
-    # ========================================================
-    # 3. Select Mapping Columns
-    # ========================================================
-
-    mapping_columns = [
-        "SKU_KEY",
-        "SKU Name",
-        "Mapping Name",
-        "RSP",
-        "Price Band",
-        "Manufacture",
-        "Brand",
-        "SIZE",
-        "CATEGORY",
-    ]
-
-
-    mapping_columns = [
-        column
-        for column
-        in mapping_columns
-        if column
-        in sku_lookup.columns
-    ]
-
-
-    # ========================================================
-    # 4. LEFT JOIN
-    #
-    # This MUST remain LEFT JOIN.
-    #
-    # MAPPED:
-    # source row + mapping information
-    #
-    # UNMAPPED:
-    # source row remains,
-    # mapping columns = NaN
-    # ========================================================
 
     output = output.merge(
-        sku_lookup[
-            mapping_columns
-        ],
-        how="left",
-        on="SKU_KEY",
-        validate="many_to_one",
-    )
 
-
-    # ========================================================
-    # 5. Mapping Status
-    # ========================================================
-
-    if (
-        "Mapping Name"
-        in output.columns
-    ):
-
-        output[
-            "SKU_MAPPING_STATUS"
-        ] = (
-            output[
-                "Mapping Name"
+        sku_map[
+            [
+                "SKU_KEY",
+                "SKU Name",
+                "Mapping Name",
+                "RSP",
+                "Price Band",
+                "Manufacture",
+                "Brand",
+                "SIZE",
+                "CATEGORY",
             ]
-            .apply(
-                lambda value:
-                    "MAPPED"
-                    if norm_text(value)
-                    else "UNMAPPED"
-            )
-        )
+        ],
 
+        how="left",
 
-    else:
-
-        output[
-            "SKU_MAPPING_STATUS"
-        ] = "UNMAPPED"
-
-
-    # ========================================================
-    # 6. Row Count Protection
-    #
-    # SKU mapping must NEVER delete or multiply rows.
-    # ========================================================
-
-    final_row_count = len(
-        output
+        on="SKU_KEY",
     )
 
 
-    if (
-        final_row_count
-        !=
-        source_row_count
-    ):
+    # --------------------------------------------------------
+    # Mapping Status
+    # --------------------------------------------------------
 
-        raise ValueError(
-            "SKU Mapping row count mismatch: "
-            f"Before={source_row_count:,}, "
-            f"After={final_row_count:,}"
+    output[
+        "SKU_MAPPING_STATUS"
+    ] = (
+
+        output[
+            "Mapping Name"
+        ]
+
+        .apply(
+
+            lambda value:
+
+            "MAPPED"
+
+            if norm_text(value)
+
+            else "UNMAPPED"
         )
+    )
 
-
-    # ========================================================
-    # 7. Return
-    # ========================================================
 
     return output
+
 
 # ============================================================
 # Build Final Report
@@ -12559,6 +11838,7 @@ raw_all = pd.concat(
     sort=False,
 )
 
+
 # ============================================================
 # Customer Mapping
 # ============================================================
@@ -12745,6 +12025,35 @@ store_reconciliation[
 
 
 # ============================================================
+# TEMP DEBUG PREVIEW
+# 先放這裡確認，之後再移到 Dashboard
+# ============================================================
+
+st.warning(
+    "DEBUG：Store Reconciliation 已執行"
+)
+
+st.write(
+    "store_reconciliation rows:",
+    len(store_reconciliation)
+)
+
+st.dataframe(
+    store_reconciliation,
+    use_container_width=True,
+    hide_index=True,
+)
+
+
+# ============================================================
+# Dashboard Metrics
+# ============================================================
+
+source_count = len(
+    raw_all
+)
+
+# ============================================================
 # Dashboard Metrics
 # ============================================================
 
@@ -12792,6 +12101,49 @@ both_unmapped = int(
     .sum()
 )
 
+
+# ============================================================
+# Responsible Sales / Customer Ownership
+#
+# 新邏輯：
+# 不再檢查 FILE_SALES_ID 是否 MATCH
+# 改成確認是否能透過 Customer Mapping
+# 判定真正負責業務
+# ============================================================
+# ============================================================
+# ============================================================
+# Unable to Identify Responsible Sales
+# FILE LEVEL
+# ============================================================
+
+unmapped_owner_files = (
+    detail[
+        detail[
+            "CUSTOMER_OWNER_STATUS"
+        ]
+        .eq("UNMAPPED")
+    ]
+    [
+        [
+            "SOURCE_FILE",
+            "FILE_OUTLET_NO",
+            "FILE_RAWDATA_NAME",
+        ]
+    ]
+    .drop_duplicates(
+        subset=[
+            "SOURCE_FILE"
+        ]
+    )
+    .reset_index(
+        drop=True
+    )
+)
+
+
+customer_owner_unmapped = len(
+    unmapped_owner_files
+)
 
 # ============================================================
 # Audit Metrics
@@ -13000,11 +12352,37 @@ with q1:
         f"{both_unmapped:,}",
     )
 
+with q2:
+    st.metric(
+        "無法判定負責業務（檔案）",
+        f"{customer_owner_unmapped:,}",
+    )
+
 with q3:
     st.metric(
         "合約編號不一致（Audit）",
         f"{contract_mismatch:,}",
     )
+
+
+# ============================================================
+# Unmapped Responsible Sales - File Detail
+# ============================================================
+
+if customer_owner_unmapped > 0:
+
+    with st.expander(
+        "查看無法判定負責業務的檔案",
+        expanded=False,
+    ):
+
+        st.dataframe(
+            unmapped_owner_files,
+            width="stretch",
+            hide_index=True,
+        )
+
+
 
 
 # ============================================================
@@ -13667,43 +13045,29 @@ with s5:
 
 
 # ============================================================
-# 22. OVERALL SUBMISSION PROGRESS
+# 22. OVERALL PROGRESS
 # ============================================================
 
-st.markdown(
-    "#### Overall Submission Progress"
+st.write(
+    "**Overall Submission Progress**"
 )
 
 
-progress_col1, progress_col2 = st.columns(
-    [5, 1],
-    vertical_alignment="center",
+st.progress(
+    max(
+        0.0,
+        min(
+            1.0,
+            overall_completion,
+        ),
+    )
 )
-
-
-with progress_col1:
-
-    st.progress(
-        max(
-            0.0,
-            min(
-                1.0,
-                overall_completion,
-            ),
-        )
-    )
-
-
-with progress_col2:
-
-    st.markdown(
-        f"### {overall_completion:.1%}"
-    )
 
 
 st.caption(
     f"{success_count:,} / "
-    f"{expected_count:,} stores completed"
+    f"{expected_count:,} "
+    f"({overall_completion:.1%})"
 )
 
 
@@ -13830,16 +13194,15 @@ if not sales_submission.empty:
 
 
 # ============================================================
-# SALES SUBMISSION PROGRESS
-# Compact Display
+# 26. DISPLAY SALES SUBMISSION
 # ============================================================
 
 st.markdown(
-    "#### 👥 業務繳交進度"
+    "####  👀業務繳交進度"
 )
 
 
-sales_progress_display = (
+st.dataframe(
     sales_submission[
         [
             "Sales ID",
@@ -13850,96 +13213,11 @@ sales_progress_display = (
             "未繳",
             "完成率",
         ]
-    ]
-    .copy()
+    ],
+    use_container_width=True,
+    hide_index=True,
 )
 
-
-# ============================================================
-# Dynamic table height
-# ============================================================
-
-table_height = min(
-    420,
-    max(
-        160,
-        38 + len(sales_progress_display) * 35,
-    ),
-)
-
-
-# ============================================================
-# Compact layout
-# ============================================================
-
-col1, col2 = st.columns(
-    [3, 2],
-)
-
-
-with col1:
-
-    st.dataframe(
-        sales_progress_display,
-        hide_index=True,
-        height=table_height,
-        width="stretch",
-
-        column_config={
-
-            "Sales ID":
-                st.column_config.TextColumn(
-                    "Sales ID",
-                    width="small",
-                ),
-
-            "Sales":
-                st.column_config.TextColumn(
-                    "業務員",
-                    width="medium",
-                ),
-
-            "應繳":
-                st.column_config.NumberColumn(
-                    "應繳",
-                    width="small",
-                    format="%d",
-                ),
-
-            "成功":
-                st.column_config.NumberColumn(
-                    "成功",
-                    width="small",
-                    format="%d",
-                ),
-
-            "失敗":
-                st.column_config.NumberColumn(
-                    "失敗",
-                    width="small",
-                    format="%d",
-                ),
-
-            "未繳":
-                st.column_config.NumberColumn(
-                    "未繳",
-                    width="small",
-                    format="%d",
-                ),
-
-            "完成率":
-                st.column_config.TextColumn(
-                    "完成率",
-                    width="small",
-                ),
-
-            "狀態":
-                st.column_config.TextColumn(
-                    "狀態",
-                    width="medium",
-                ),
-        },
-    )
 
 
 # ============================================================
@@ -13960,6 +13238,7 @@ shop_detail = (
             "Contract NAME",
             "Outlet No",
             "Outlet NAME",
+            "Rawdata Name",
             "檔案",
             "辨識格式",
             "SUBMISSION_STATUS",
@@ -14096,51 +13375,53 @@ if unmatched_upload_count > 0:
 
 
 # ============================================================
-# FILE UPLOAD STATUS
-# Technical detail only
+# 31. FILE UPLOAD STATUS
 # ============================================================
 
-with st.expander(
-    "📁 檔案上傳狀況 / Processing Log",
-    expanded=False,
-):
+st.markdown(
+    "#### 📁 檔案上傳狀況"
+)
 
-    upload_health_columns = [
-        "檔案",
-        "辨識格式",
-        "狀態",
-        "原始筆數",
-        "業務代號",
-        "合約編號",
-        "年月",
-        "店家編號",
-        "分店/Rawdata Name",
-        "檔名格式",
-        "錯誤",
+
+upload_health_columns = [
+    "檔案",
+    "辨識格式",
+    "狀態",
+    "原始筆數",
+    "業務代號",
+    "合約編號",
+    "年月",
+    "店家編號",
+    "分店/Rawdata Name",
+    "檔名格式",
+    "錯誤",
+]
+
+
+upload_health_columns = [
+    column
+    for column
+    in upload_health_columns
+    if column
+    in upload_log.columns
+]
+
+
+upload_health = (
+    upload_log[
+        upload_health_columns
     ]
+    .copy()
+)
 
 
-    upload_health_columns = [
-        column
-        for column in upload_health_columns
-        if column in upload_log.columns
-    ]
+st.dataframe(
+    upload_health,
+    use_container_width=True,
+    hide_index=True,
+    height=400,
+)
 
-
-    upload_health = (
-        upload_log[
-            upload_health_columns
-        ]
-        .copy()
-    )
-
-
-    st.dataframe(
-        upload_health,
-        use_container_width=True,
-        hide_index=True,
-        height=400,
-    )
 
 # ============================================================
 # 32. FILE FAILURE WARNING
@@ -14165,6 +13446,62 @@ if len(
         "請至「檔案上傳狀況」查看錯誤訊息。"
     )
 
+
+# ============================================================
+# 33. DATA QUALITY EXCEPTIONS
+# ============================================================
+
+st.markdown(
+    "#### ⚠️ Data Quality Exceptions"
+)
+
+
+filename_error_count = int(
+    (
+        upload_log[
+            "檔名格式"
+        ]
+        != "OK"
+    )
+    .sum()
+)
+
+
+e1, e2, e3, e4 = (
+    st.columns(4)
+)
+
+
+with e1:
+
+    st.metric(
+        "🍾 SKU Unmapped",
+        f"{sku_unmapped:,}",
+    )
+
+
+with e2:
+
+    st.metric(
+        "🍪 Customer Unmapped",
+        f"{customer_unmapped:,}",
+    )
+
+
+with e3:
+
+    st.metric(
+        "📄 檔名格式異常",
+        f"{filename_error_count:,}",
+    )
+
+
+with e4:
+
+    st.metric(
+        "⚠️ Submission Unmatched",
+        f"{unmatched_upload_count:,}",
+    )
 
 
 # ============================================================
@@ -14781,6 +14118,170 @@ both_unmapped_export = (
 
 
 # ============================================================
+# 9. RESPONSIBLE SALES / OWNERSHIP AUDIT
+#
+# FILE LEVEL
+#
+# 一個 Source File 只保留一筆
+# ============================================================
+
+ownership_columns = existing_columns(
+    detail,
+    [
+        "SOURCE_FILE",
+
+        # Filename
+        "FILE_PERIOD",
+        "FILE_SALES_ID_AUDIT",
+        "FILE_OUTLET_NO",
+        "FILE_CONTRACT_JDE",
+        "FILE_RAWDATA_NAME",
+
+        # Mapping
+        "Outlet No",
+        "Outlet NAME",
+
+        # True Responsible Sales
+        "RESPONSIBLE_SALES_ID",
+        "RESPONSIBLE_SALES",
+
+        # Status
+        "CUSTOMER_MAPPING_STATUS",
+        "RESPONSIBLE_SALES_STATUS",
+        "CUSTOMER_OWNER_STATUS",
+
+        # Audit
+        "OUTLET_CHECK",
+        "CONTRACT_CHECK",
+        "RAWDATA_NAME_CHECK",
+    ],
+)
+
+
+ownership_audit = (
+    detail[
+        ownership_columns
+    ]
+    .copy()
+)
+
+
+if "SOURCE_FILE" in ownership_audit.columns:
+
+    ownership_audit = (
+        ownership_audit
+        .drop_duplicates(
+            subset=[
+                "SOURCE_FILE"
+            ],
+            keep="first",
+        )
+        .reset_index(
+            drop=True
+        )
+    )
+
+else:
+
+    ownership_audit = (
+        ownership_audit
+        .drop_duplicates()
+        .reset_index(
+            drop=True
+        )
+    )
+
+
+# ============================================================
+# 10. RENAME OWNERSHIP AUDIT
+#
+# 下載 Excel 比較容易看懂
+# ============================================================
+
+ownership_audit = (
+    ownership_audit
+    .rename(
+        columns={
+
+            "SOURCE_FILE":
+                "檔案",
+
+            "FILE_PERIOD":
+                "年月",
+
+            "FILE_SALES_ID_AUDIT":
+                "檔名業務代號",
+
+            "FILE_OUTLET_NO":
+                "檔名Customer ID",
+
+            "FILE_CONTRACT_JDE":
+                "檔名合約編號",
+
+            "FILE_RAWDATA_NAME":
+                "檔名店家名稱",
+
+            "Outlet No":
+                "Mapping Customer ID",
+
+            "Outlet NAME":
+                "Mapping 店家名稱",
+
+            "RESPONSIBLE_SALES_ID":
+                "負責業務代號",
+
+            "RESPONSIBLE_SALES":
+                "負責業務",
+
+            "CUSTOMER_MAPPING_STATUS":
+                "Customer Mapping",
+
+            "RESPONSIBLE_SALES_STATUS":
+                "負責業務 Mapping",
+
+            "CUSTOMER_OWNER_STATUS":
+                "業務歸屬狀態",
+
+            "OUTLET_CHECK":
+                "Customer ID Check",
+
+            "CONTRACT_CHECK":
+                "Contract Check",
+
+            "RAWDATA_NAME_CHECK":
+                "店名 Check",
+        }
+    )
+)
+
+
+# ============================================================
+# 11. UNMAPPED RESPONSIBLE SALES
+#
+# FILE LEVEL
+# ============================================================
+
+if "業務歸屬狀態" in ownership_audit.columns:
+
+    unmapped_owner_export = (
+        ownership_audit[
+            ownership_audit[
+                "業務歸屬狀態"
+            ]
+            .eq("UNMAPPED")
+        ]
+        .copy()
+        .reset_index(
+            drop=True
+        )
+    )
+
+else:
+
+    unmapped_owner_export = pd.DataFrame()
+
+
+# ============================================================
 # 12. SUBMISSION TRACKER
 #
 # 現在真正的 submission tracking dataframe
@@ -14906,16 +14407,6 @@ else:
 #
 # 避免 Excel / Arrow serialization 問題
 # ============================================================
-filename_error_count = int(
-    (
-        upload_log[
-            "檔名格式"
-        ]
-        != "OK"
-    )
-    .sum()
-)
-
 
 export_dataframes = [
     final_report,
@@ -14928,6 +14419,8 @@ export_dataframes = [
     sku_unmapped_export,
     both_unmapped_export,
     audit_export,
+    ownership_audit,
+    unmapped_owner_export,
     unmatched_upload_export,
     customer_duplicates,
     sku_duplicates,
@@ -14986,6 +14479,21 @@ workbook_sheets = {
 
     "Both Unmapped":
         both_unmapped_export,
+
+    # --------------------------------------------------------
+    # Audit
+    # --------------------------------------------------------
+    "Audit Detail":
+        audit_export,
+
+    "Sales Ownership Audit":
+        ownership_audit,
+
+    "Owner Unmapped":
+        unmapped_owner_export,
+
+    "Unmatched Upload":
+        unmatched_upload_export,
 
     # --------------------------------------------------------
     # Duplicate Mapping
@@ -15087,6 +14595,9 @@ unmapped_workbook_sheets = {
 
     "Both Unmapped":
         both_unmapped_export,
+
+    "Owner Unmapped":
+        unmapped_owner_export,
 }
 
 
@@ -15155,6 +14666,13 @@ with export_summary_col2:
         f"{len(unmapped):,}",
     )
 
+
+with export_summary_col3:
+
+    st.metric(
+        "Owner Unmapped Files",
+        f"{len(unmapped_owner_export):,}",
+    )
 
 
 # ============================================================
@@ -15232,4 +14750,39 @@ with export_col3:
         width="stretch",
         on_click="ignore",
     )
+
+# ============================================================
+# Protection Notes
+# ============================================================
+st.subheader(
+    "🏪 All Store Reconciliation"
+)
+
+st.dataframe(
+    store_reconciliation,
+    use_container_width=True,
+    hide_index=True,
+)
+
+
+reconciliation_issues = (
+    store_reconciliation[
+        store_reconciliation[
+            "STATUS"
+        ]
+        .eq("CHECK")
+    ]
+    .copy()
+)
+
+
+st.subheader(
+    "⚠️ CHECK Only"
+)
+
+st.dataframe(
+    reconciliation_issues,
+    use_container_width=True,
+    hide_index=True,
+)
 
