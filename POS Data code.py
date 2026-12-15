@@ -202,7 +202,7 @@ SKU_REQUIRED = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacture",
+    "Manufacturer",
     "Brand",
     "SKU Name",
     "SIZE",
@@ -10014,10 +10014,10 @@ def prepare_sku_mapping(df):
                 ]
             ],
 
-        "Manufacture":
+        "Manufacturer":
             df[
                 resolved[
-                    "Manufacture"
+                    "Manufacturer"
                 ]
             ],
 
@@ -10750,7 +10750,7 @@ def attach_sku_mapping(
         "Mapping Name",
         "RSP",
         "Price Band",
-        "Manufacture",
+        "Manufacturer",
         "Brand",
         "SIZE",
         "CATEGORY",
@@ -11065,7 +11065,7 @@ def build_report(detail):
         "製造商"
     ] = safe_column(
         detail,
-        "Manufacture",
+        "Manufacturer",
     )
 
 
@@ -15674,7 +15674,7 @@ audit_export_columns = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacture",
+    "Manufacturer",
     "Brand",
     "SKU Name",
     "SIZE",
