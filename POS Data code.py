@@ -16,6 +16,19 @@
 #          Others / 空白 / 0 用品名關鍵字重新判斷。
 # NEW      STEP 6 Item Code：上傳 Item Code 對照檔並加到清洗後報表。
 #          原本的 Export 改為 STEP 7。
+#
+# FIX #12  月份分頁判斷誤判：分頁名稱若是檔名（例如
+#          2035_32001783_202610_...），業務 ID 2035 會被當成
+#          「2035 年 3 月」，整張分頁被當成其他月份剔除。
+#          改為只辨識前後不接數字的「年 + 月」，並逐一比對數值；
+#          也支援 2026.10.31、115年10月、10月 等寫法。
+#          T5 錯誤訊息會列出檔名月份與活頁簿所有分頁。
+#
+# FIX #13  只有「活頁簿含多個月份分頁」才篩選：
+#          - 分頁名稱辨識出 2 個以上不同的年月 → 只讀檔名月份的分頁
+#            （找不到當月分頁 → 該檔 FAILED，避免其他月份被加總）
+#          - 其他情況（只有一張表、或只有一個月份名稱）→ 全部照讀
+#          年 / 月一律以檔名 YYYYMM 為準。
 # ============================================================
 
 import io
@@ -202,7 +215,7 @@ SKU_REQUIRED = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacturer",
+    "Manufacture",
     "Brand",
     "SKU Name",
     "SIZE",
@@ -259,46 +272,92 @@ def clean_file_label(filename):
     stem = re.sub(r"\(\d+\)$", "", stem).strip()
     return stem
 
+# ------------------------------------------------------------
+# FIX #12: Year / month found in a worksheet name
+#
+# 年份前、月份後都不能緊接數字，避免把
+# 業務 ID、合約編號等長數字誤判成「年 + 月」。
+#
+#   "2026 10"                         -> [(2026, 10)]
+#   "2026年10月" / "2026.10.31"       -> [(2026, 10)]
+#   "202610" / "202610-1"             -> [(2026, 10)]
+#   "115年10月" (民國)                -> [(2026, 10)]
+#   "10月"                            -> [(None, 10)]
+#   "2035_32001783_202610_32001783_以" -> [(2026, 10)]
+#        (2035 後面接的是 "3" + "2001783"，不是月份)
+# ------------------------------------------------------------
+
+SHEET_YEAR_MONTH_PATTERN = re.compile(
+    r"(?<!\d)(20\d{2})\s*[年./_\-]?\s*(1[0-2]|0?[1-9])(?!\d)"
+)
+
+SHEET_ROC_YEAR_MONTH_PATTERN = re.compile(
+    r"(?<!\d)(1[01]\d)\s*年\s*(1[0-2]|0?[1-9])(?!\d)"
+)
+
+SHEET_MONTH_ONLY_PATTERN = re.compile(
+    r"(?<!\d)(1[0-2]|0?[1-9])\s*月"
+)
+
+
+def sheet_year_months(sheet_name):
+
+    sheet_text = norm_text(sheet_name)
+
+    found = [
+        (int(year), int(month))
+        for year, month in SHEET_YEAR_MONTH_PATTERN.findall(sheet_text)
+    ]
+
+    found += [
+        (int(year) + 1911, int(month))
+        for year, month in SHEET_ROC_YEAR_MONTH_PATTERN.findall(sheet_text)
+    ]
+
+    if not found:
+
+        found = [
+            (None, int(month))
+            for month in SHEET_MONTH_ONLY_PATTERN.findall(sheet_text)
+        ]
+
+    return found
+
+
 def select_target_month_sheets(
     sheets,
     meta,
 ):
-
     """
-    If worksheet names clearly represent months,
-    keep only the worksheet matching the reporting
-    YEAR / MONTH from filename.
+    FIX #13:
+    Only filter when the workbook contains MULTIPLE
+    different months in its worksheet names.
+    Then keep only the worksheet(s) matching the
+    reporting YEAR / MONTH from the filename.
+
+    One sheet, or only one month-like sheet name
+    → nothing is filtered; month comes from filename.
 
     Example:
-
-    Filename:
-        2233_31011044_202610_31011044_承合(南豐).xlsx
-
-    Target:
-        YEAR  = 2026
-        MONTH = 10
-
-    Workbook:
-        2026 10
-        2026 09
-        2026 08
-
-    Result:
-        only "2026 10"
+        Filename : 2233_31011044_202610_31011044_承合(南豐).xlsx
+        Workbook : 2026 10 / 2026 09 / 2026 08
+        Result   : only "2026 10"
 
     If worksheets are month-like but none matches the
     target month, return only the NON-month worksheets
     (FIX #9). If no worksheet is month-like at all,
     return all sheets unchanged.
+
+    FIX #12: year / month are parsed with sheet_year_months()
+    and compared by value, instead of comparing all digits
+    in the sheet name.
     """
 
     if not isinstance(
         sheets,
         dict,
     ):
-
         return sheets
-
 
     target_year = meta.get(
         "YEAR"
@@ -308,126 +367,76 @@ def select_target_month_sheets(
         "MONTH"
     )
 
-
     if (
         target_year is None
         or
         target_month is None
     ):
-
         return sheets
 
-
-    # ========================================================
-    # Possible target formats
-    # ========================================================
-
-    target_keys = {
-        f"{target_year}{target_month:02d}",
-        f"{target_year}{target_month}",
-    }
-
+    target_year = int(target_year)
+    target_month = int(target_month)
 
     matched_sheets = {}
-
-
-    month_like_sheet_found = False
-
-    # FIX #9: 記錄哪些分頁是月份分頁
     month_like_sheet_names = set()
 
+    # FIX #13: 活頁簿裡出現過的不同年月
+    distinct_months = set()
 
     for (
         sheet_name,
         df
     ) in sheets.items():
 
-        sheet_text = norm_text(
+        year_months = sheet_year_months(
             sheet_name
         )
 
+        if not year_months:
+            continue
 
-        # ----------------------------------------------------
-        # Normalize:
-        #
-        # 2026 10   -> 202610
-        # 2026-10   -> 202610
-        # 2026_10   -> 202610
-        # 2026/10   -> 202610
-        # ----------------------------------------------------
-
-        sheet_key = re.sub(
-            r"\D",
-            "",
-            sheet_text,
+        month_like_sheet_names.add(
+            sheet_name
         )
 
-
-        # ----------------------------------------------------
-        # Is this worksheet itself month-like?
-        # ----------------------------------------------------
-
-        month_match = re.search(
-            r"(20\d{2})\D*([01]?\d)",
-            sheet_text,
+        distinct_months.update(
+            year_months
         )
 
-
-        if month_match:
-
-            year = int(
-                month_match.group(1)
+        if any(
+            month == target_month
+            and (
+                year is None
+                or year == target_year
             )
-
-            month = int(
-                month_match.group(2)
-            )
-
-
-            if (
-                1 <= month <= 12
-            ):
-
-                month_like_sheet_found = True
-                month_like_sheet_names.add(sheet_name)
-
-
-        # ----------------------------------------------------
-        # Exact target month
-        # ----------------------------------------------------
-
-        if (
-            sheet_key
-            in target_keys
+            for year, month in year_months
         ):
-
             matched_sheets[
                 sheet_name
             ] = df
 
+    # ========================================================
+    # FIX #13:
+    # 只有一個（或沒有）月份 → 不篩選，全部照讀
+    # ========================================================
+
+    if len(distinct_months) < 2:
+        return sheets
 
     # ========================================================
-    # Found target month
-    # → use ONLY target month sheet(s)
+    # Multiple months → use ONLY target month sheet(s)
     # ========================================================
 
     if matched_sheets:
-
         return matched_sheets
 
-
     # ========================================================
-    # No matching month sheet
-    #
     # FIX #9:
-    # 如果活頁簿有月份分頁、卻沒有當月分頁，
-    # 不能回傳全部分頁，否則其他月份會被加總成當月。
-    # 只保留「不像月份名稱」的分頁；
-    # 若剩下的分頁沒有資料，transform 會丟出錯誤，
-    # 這個檔案會顯示 FAILED，而不是默默重複計算。
+    # 有多個月份分頁、卻沒有當月分頁 → 只保留「非月份名稱」的分頁，
+    # 避免其他月份被加總成當月。
     # ========================================================
 
-    if month_like_sheet_found:
+    if month_like_sheet_names:
 
         return {
             sheet_name: df
@@ -435,9 +444,32 @@ def select_target_month_sheets(
             if sheet_name not in month_like_sheet_names
         }
 
-
     # 完全沒有月份分頁：維持原本多工作表行為
     return sheets
+
+
+def describe_month_tabs(sheet_names, meta):
+    """
+    FIX #12: 錯誤訊息用，列出檔名月份與活頁簿分頁
+    """
+
+    year = meta.get("YEAR")
+    month = meta.get("MONTH")
+
+    target = (
+        f"{year}/{int(month):02d}"
+        if year is not None and month is not None
+        else "（檔名沒有年月）"
+    )
+
+    names = "、".join(
+        str(name)
+        for name in sheet_names
+    ) or "（無）"
+
+    return f"檔名月份：{target}；活頁簿分頁：{names}"
+
+
 # ============================================================
 # Numeric Cleaner
 #
@@ -3365,6 +3397,8 @@ def transform_template_5(
     # Read Source
     # ========================================================
 
+    original_sheet_names = ["CSV"]
+
     if suffix == ".csv":
 
         uploaded_file.seek(0)
@@ -3401,6 +3435,11 @@ def transform_template_5(
         #
         # → only keep 2026 10
         # ====================================================
+
+        # FIX #12: 錯誤訊息用
+        original_sheet_names = list(
+            sheets.keys()
+        )
 
         sheets = select_target_month_sheets(
             sheets,
@@ -3665,7 +3704,12 @@ def transform_template_5(
     if not frames:
 
         raise ValueError(
-            "Template 5 找不到符合當月月份的有效 SKU / Quantity 工作表。"
+            "Template 5 找不到有效的 SKU / Quantity 工作表"
+            "（若活頁簿有多個月份分頁，只會讀檔名月份那一頁）。"
+            + describe_month_tabs(
+                original_sheet_names,
+                meta,
+            )
         )
 
 
@@ -10014,10 +10058,10 @@ def prepare_sku_mapping(df):
                 ]
             ],
 
-        "Manufacturer":
+        "Manufacture":
             df[
                 resolved[
-                    "Manufacturer"
+                    "Manufacture"
                 ]
             ],
 
@@ -10750,7 +10794,7 @@ def attach_sku_mapping(
         "Mapping Name",
         "RSP",
         "Price Band",
-        "Manufacturer",
+        "Manufacture",
         "Brand",
         "SIZE",
         "CATEGORY",
@@ -11065,7 +11109,7 @@ def build_report(detail):
         "製造商"
     ] = safe_column(
         detail,
-        "Manufacturer",
+        "Manufacture",
     )
 
 
@@ -15674,7 +15718,7 @@ audit_export_columns = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacturer",
+    "Manufacture",
     "Brand",
     "SKU Name",
     "SIZE",
