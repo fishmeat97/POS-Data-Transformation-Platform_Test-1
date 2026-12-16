@@ -29,6 +29,8 @@
 #            （找不到當月分頁 → 該檔 FAILED，避免其他月份被加總）
 #          - 其他情況（只有一張表、或只有一個月份名稱）→ 全部照讀
 #          年 / 月一律以檔名 YYYYMM 為準。
+#
+# CHANGE   SKU Mapping 欄位 Manufacture → Manufacturer。
 # ============================================================
 
 import io
@@ -215,7 +217,7 @@ SKU_REQUIRED = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacture",
+    "Manufacturer",
     "Brand",
     "SKU Name",
     "SIZE",
@@ -9991,7 +9993,7 @@ def prepare_customer_mapping(df):
 # Mapping Name
 # RSP
 # Price Band
-# Manufacture
+# Manufacturer
 # Brand
 # SIZE
 # CATEGORY
@@ -10058,10 +10060,10 @@ def prepare_sku_mapping(df):
                 ]
             ],
 
-        "Manufacture":
+        "Manufacturer":
             df[
                 resolved[
-                    "Manufacture"
+                    "Manufacturer"
                 ]
             ],
 
@@ -10794,7 +10796,7 @@ def attach_sku_mapping(
         "Mapping Name",
         "RSP",
         "Price Band",
-        "Manufacture",
+        "Manufacturer",
         "Brand",
         "SIZE",
         "CATEGORY",
@@ -11109,7 +11111,7 @@ def build_report(detail):
         "製造商"
     ] = safe_column(
         detail,
-        "Manufacture",
+        "Manufacturer",
     )
 
 
@@ -15718,7 +15720,7 @@ audit_export_columns = [
     "Mapping Name",
     "RSP",
     "Price Band",
-    "Manufacture",
+    "Manufacturer",
     "Brand",
     "SKU Name",
     "SIZE",
