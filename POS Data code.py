@@ -31,6 +31,9 @@
 #          年 / 月一律以檔名 YYYYMM 為準。
 #
 # CHANGE   SKU Mapping 欄位 Manufacture → Manufacturer。
+# CHANGE   匯出 / 顯示的報表把「年」「月」合併成一欄「年月」（例如 2026/10）。
+# NEW      Template 18：POS 公版 CSV，表頭儲存格換行且沒有加引號
+#          （例：豊棋祥特利中平）。先把表頭接回來，再依欄名讀資料。
 # ============================================================
 
 import io
@@ -8510,6 +8513,11 @@ def detect_template_type(uploaded_file):
 
     if suffix == ".csv":
 
+        # NEW: Template 18（表頭換行的 POS 公版 CSV）
+        # 一般 CSV 讀取會在這種格式直接失敗，所以要先判斷
+        if looks_like_template_18(uploaded_file):
+            return "TEMPLATE_18"
+
         try:
             uploaded_file.seek(0)
             raw = read_csv_flexible(uploaded_file, header=None)
@@ -9497,6 +9505,370 @@ def transform_template_17(uploaded_file):
 
 
 # ============================================================
+# TEMPLATE 18
+# POS 公版 CSV：表頭儲存格換行、沒有加引號
+#
+# Example: 2227_31000099_202611_31000099_豊棋祥特利中平.csv
+#
+# Excel 表頭儲存格裡有換行（Alt+Enter），存成 CSV 時沒加引號，
+# 一個表頭列被拆成好幾行：
+#
+#   集團（保樂力加或競品集團）
+#   Group (PRT or Competitors) ,FY27 Status,品牌名稱
+#   Brand Name,產品Barcode,品項名稱
+#   ...
+#   Quantity
+#   Diageo,,Johnnie Walker,,XR 21,,750ml,,Whisky,3     ← 資料從這裡開始
+#
+# 做法：
+# 1. 以「最常見的欄位數」當作正確欄數
+# 2. 從第一行開始把表頭接回來：
+#    上一行最後一格 + 下一行第一格 = 同一個儲存格
+#    直到欄數 = 正確欄數
+# 3. 之後每一行都是資料
+#
+# 欄位依表頭名稱判斷，不寫死欄位位置。
+# 銷量空白的品項列保留（與 Template 5 相同），銷量留空。
+# ============================================================
+
+T18_SKU_HEADERS = [
+    "品項名稱 SKU Name",
+    "SKU Name",
+    "品項名稱",
+]
+
+T18_QTY_HEADERS = [
+    "銷量 Quantity",
+    "Quantity",
+    "銷量",
+]
+
+T18_BRAND_HEADERS = [
+    "品牌名稱 Brand Name",
+    "Brand Name",
+    "品牌名稱",
+]
+
+T18_SIZE_HEADERS = [
+    "規格 Size (ml)",
+    "Size (ml)",
+    "規格",
+]
+
+T18_CATEGORY_HEADERS = [
+    "品類 Category",
+    "Category",
+    "品類",
+]
+
+T18_GROUP_HEADERS = [
+    "集團",
+    "Group",
+]
+
+T18_SKU_CODE_HEADERS = [
+    "品項代碼",
+    "SKU code",
+]
+
+T18_BARCODE_HEADERS = [
+    "產品Barcode",
+    "Barcode",
+]
+
+T18_ENGLISH_NAME_HEADERS = [
+    "英文品名",
+]
+
+
+def parse_multiline_header_csv(uploaded_file):
+    """
+    Returns (headers, data_rows, header_line_count)
+    or None when the file is NOT this broken-header format.
+    """
+
+    import csv
+    from collections import Counter
+
+    raw = uploaded_file.getvalue()
+
+    text = None
+
+    for encoding in [
+        "utf-8-sig",
+        "utf-8",
+        "cp950",
+        "big5",
+    ]:
+
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    if text is None:
+        return None
+
+    lines = text.splitlines()
+
+    while lines and not lines[-1].strip():
+        lines.pop()
+
+    if len(lines) < 3:
+        return None
+
+    rows = [
+        next(csv.reader([line])) if line else []
+        for line in lines
+    ]
+
+    width, _ = Counter(
+        len(row)
+        for row in rows
+        if row
+    ).most_common(1)[0]
+
+    # 第一行已經是完整表頭 → 一般 CSV，交給其他 Template
+    if width < 2 or len(rows[0]) >= width:
+        return None
+
+    header = list(rows[0])
+    line_index = 1
+
+    while len(header) < width and line_index < len(rows):
+
+        next_row = rows[line_index]
+
+        if next_row:
+            header[-1] = (
+                f"{header[-1].strip()} {next_row[0].strip()}"
+            ).strip()
+            header += next_row[1:]
+
+        line_index += 1
+
+    if len(header) != width:
+        return None
+
+    # 最後一格表頭可能還有換行（例如「銷量」下一行是「Quantity」）：
+    # 只有一格的行，接到最後一個表頭
+    while (
+        line_index < len(rows)
+        and len(rows[line_index]) == 1
+        and width > 1
+    ):
+        header[-1] = (
+            f"{header[-1].strip()} {rows[line_index][0].strip()}"
+        ).strip()
+        line_index += 1
+
+    headers = make_unique_headers(
+        [norm_text(h) for h in header]
+    )
+
+    data_rows = []
+
+    for offset, row in enumerate(rows[line_index:]):
+
+        if not any(str(cell).strip() for cell in row):
+            continue
+
+        row = (row + [""] * width)[:width]
+
+        # 第幾行（Excel / 文字編輯器看到的行號）
+        data_rows.append(
+            (line_index + offset + 1, row)
+        )
+
+    return headers, data_rows, line_index
+
+
+def t18_find_column(columns, primary_headers, fallback_headers=None):
+
+    dummy = pd.DataFrame(columns=columns)
+
+    column = first_matching_column(
+        dummy,
+        primary_headers,
+    )
+
+    if column is None and fallback_headers:
+        column = first_matching_column(
+            dummy,
+            fallback_headers,
+        )
+
+    return column
+
+
+def looks_like_template_18(uploaded_file):
+
+    try:
+
+        uploaded_file.seek(0)
+
+        parsed = parse_multiline_header_csv(
+            uploaded_file
+        )
+
+    except Exception:
+        return False
+
+    finally:
+        uploaded_file.seek(0)
+
+    if parsed is None:
+        return False
+
+    headers, data_rows, _ = parsed
+
+    sku_col = t18_find_column(headers, T18_SKU_HEADERS)
+    qty_col = t18_find_column(headers, T18_QTY_HEADERS)
+
+    return (
+        sku_col is not None
+        and qty_col is not None
+        and len(data_rows) > 0
+    )
+
+
+def transform_template_18(uploaded_file):
+
+    meta = parse_filename(
+        uploaded_file.name
+    )
+
+    uploaded_file.seek(0)
+
+    parsed = parse_multiline_header_csv(
+        uploaded_file
+    )
+
+    if parsed is None:
+        raise ValueError(
+            "Template 18 無法還原表頭（不是表頭換行的 POS 公版 CSV）。"
+        )
+
+    headers, data_rows, header_line_count = parsed
+
+    df = pd.DataFrame(
+        [row for _, row in data_rows],
+        columns=headers,
+    )
+
+    line_numbers = [
+        line_number
+        for line_number, _ in data_rows
+    ]
+
+    # --------------------------------------------------------
+    # Detect columns by header name
+    # --------------------------------------------------------
+
+    sku_col = t18_find_column(headers, T18_SKU_HEADERS, STANDARD_HEADER_MAPPING["SKU"])
+    qty_col = t18_find_column(headers, T18_QTY_HEADERS, STANDARD_HEADER_MAPPING["QTY"])
+
+    if sku_col is None or qty_col is None:
+        raise ValueError(
+            "Template 18 找不到「品項名稱 / 銷量」欄位。"
+            f"表頭：{headers}"
+        )
+
+    brand_col = t18_find_column(headers, T18_BRAND_HEADERS)
+    size_col = t18_find_column(headers, T18_SIZE_HEADERS)
+    category_col = t18_find_column(headers, T18_CATEGORY_HEADERS)
+    group_col = t18_find_column(headers, T18_GROUP_HEADERS)
+    sku_code_col = t18_find_column(headers, T18_SKU_CODE_HEADERS)
+    barcode_col = t18_find_column(headers, T18_BARCODE_HEADERS)
+    english_col = t18_find_column(headers, T18_ENGLISH_NAME_HEADERS)
+
+    def text_column(column):
+
+        if column is None:
+            return pd.Series("", index=df.index)
+
+        return df[column].map(norm_text)
+
+    raw_sku = text_column(sku_col)
+
+    # 中文品名空白時，用英文品名
+    english_name = text_column(english_col)
+
+    raw_sku = raw_sku.where(
+        raw_sku.ne(""),
+        english_name,
+    )
+
+    data = pd.DataFrame({
+        "SOURCE_INNER_ROW": line_numbers,
+        "RAW_SKU": raw_sku.values,
+        "QTY": numeric(df[qty_col]).values,
+        "RAW_BRAND": text_column(brand_col).values,
+        "RAW_SIZE": text_column(size_col).values,
+        "RAW_CATEGORY": text_column(category_col).values,
+        "RAW_GROUP": text_column(group_col).values,
+        "RAW_SKU_CODE": text_column(sku_code_col).values,
+        "RAW_BARCODE": text_column(barcode_col).values,
+        "RAW_ENGLISH_NAME": english_name.values,
+    })
+
+    # 保留有品名的列；銷量空白不刪（與 Template 5 相同）
+    data = (
+        data[
+            data["RAW_SKU"].ne("")
+        ]
+        .copy()
+        .reset_index(drop=True)
+    )
+
+    if data.empty:
+        raise ValueError(
+            "Template 18 找不到任何品項資料。"
+        )
+
+    # --------------------------------------------------------
+    # Standard Output
+    # --------------------------------------------------------
+
+    output = base_records(
+        data,
+        meta,
+        "T18_POS_CSV_MULTILINE_HEADER",
+        uploaded_file.name,
+    )
+
+    output["SOURCE_SHEET"] = "CSV"
+    output["SOURCE_INNER_ROW"] = data["SOURCE_INNER_ROW"].values
+    output["SOURCE_ROW"] = data["SOURCE_INNER_ROW"].values
+
+    output["RAW_CUSTOMER"] = meta["FILE_RAWDATA_NAME"]
+    output["RAW_ROW_CUSTOMER"] = ""
+
+    for column in [
+        "RAW_SKU",
+        "QTY",
+        "RAW_BRAND",
+        "RAW_SIZE",
+        "RAW_CATEGORY",
+        "RAW_GROUP",
+        "RAW_SKU_CODE",
+        "RAW_BARCODE",
+        "RAW_ENGLISH_NAME",
+    ]:
+        output[column] = data[column].values
+
+    # Final report uses SKU Mapping RSP
+    output["UNIT_PRICE"] = pd.NA
+    output["TOTAL_PRICE"] = pd.NA
+
+    output["SOURCE_QTY_COLUMN"] = qty_col
+    output["SOURCE_PRICE_COLUMN"] = "RSP_FROM_SKU_MAPPING"
+
+    return output
+
+
+# ============================================================
 # Unified Auto Transformer
 # ============================================================
 
@@ -9836,6 +10208,20 @@ def auto_transform_template(
         return (
             result,
             "Template 17｜駱北 TXT 銷退貨明細",
+        )
+
+
+    elif template_type == "TEMPLATE_18":
+
+        uploaded_file.seek(0)
+
+        result = transform_template_18(
+            uploaded_file
+        )
+
+        return (
+            result,
+            "Template 18｜POS 公版 CSV（表頭換行）",
         )
     
     # ========================================================
@@ -11323,9 +11709,9 @@ def sort_final_report(report):
     ]
 
     if not sort_columns:
-        return report.copy()
+        return combine_year_month(report)
 
-    return (
+    return combine_year_month(
         report
         .sort_values(
             by=sort_columns,
@@ -11336,6 +11722,42 @@ def sort_final_report(report):
             drop=True
         )
     )
+
+
+# ============================================================
+# Combine 年 + 月 into one 年月 column (display / export)
+#
+# 2026 + 10  ->  "2026/10"
+#
+# 內部資料（final_report、Store Reconciliation 等）仍保留
+# 年 / 月 兩欄；只有顯示與匯出的報表合併成「年月」，
+# 並放在原本「年」的位置。
+# ============================================================
+
+def combine_year_month(report):
+
+    output = report.copy()
+
+    if "年" not in output.columns or "月" not in output.columns:
+        return output
+
+    year = pd.to_numeric(output["年"], errors="coerce")
+    month = pd.to_numeric(output["月"], errors="coerce")
+
+    year_month = [
+        f"{int(y)}/{int(m):02d}"
+        if pd.notna(y) and pd.notna(m)
+        else ""
+        for y, m in zip(year, month)
+    ]
+
+    position = list(output.columns).index("年")
+
+    output = output.drop(columns=["年", "月"])
+
+    output.insert(position, "年月", year_month)
+
+    return output
 
 
 # ============================================================
